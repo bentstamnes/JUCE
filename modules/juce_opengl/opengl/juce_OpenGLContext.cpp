@@ -41,6 +41,28 @@
 namespace juce
 {
 
+// ---------------------------------------------------------------------------
+// Temporary GL-init diagnostics — same file target as the plugin's nbLog.
+static void glCtxDiagLog (const char* msg)
+{
+#ifdef NDEBUG
+    static const char* kPath = "C:\\Temp\\Drummash_release_log.txt";
+#else
+    static const char* kPath = "C:\\Temp\\Drummash_log.txt";
+#endif
+    if (FILE* f = std::fopen (kPath, "a"))
+    {
+        std::fprintf (f, "[GLCTX] %s\n", msg);
+        std::fclose (f);
+    }
+#ifdef _WIN32
+    char buf[512];
+    std::snprintf (buf, sizeof buf, "[GLCTX] %s\n", msg);
+    OutputDebugStringA (buf);
+#endif
+}
+// ---------------------------------------------------------------------------
+
 #if JUCE_IOS
 struct AppInactivityCallback // NB: this is a duplicate of an internal declaration in juce_core
 {
@@ -633,7 +655,14 @@ public:
         associatedObjects.clear();
         cachedImageFrameBuffer.release();
 
-        activator.activate (context);
+        glCtxDiagLog ("initialiseOnThread: start");
+        const bool activated = activator.activate (context);
+        {
+            char buf[128];
+            std::snprintf (buf, sizeof buf, "initialiseOnThread: activate=%d isActive=%d",
+                (int) activated, (int) context.isActive());
+            glCtxDiagLog (buf);
+        }
 
         if (const auto nativeResult = nativeContext->initialiseOnRenderThread (context); nativeResult != InitResult::success)
             return nativeResult;
@@ -644,7 +673,9 @@ public:
         context.makeActive();
        #endif
 
+        glCtxDiagLog ("initialiseOnThread: before gl::loadFunctions");
         gl::loadFunctions();
+        glCtxDiagLog ("initialiseOnThread: after gl::loadFunctions");
 
        #if JUCE_DEBUG && ! JUCE_DISABLE_ASSERTIONS
         if (getOpenGLVersion() >= Version { 4, 3 } && glDebugMessageCallback != nullptr)
@@ -663,20 +694,35 @@ public:
        #endif
 
         const auto currentViewportArea = areaAndScale.get().area;
+        {
+            char buf[128];
+            std::snprintf (buf, sizeof buf, "initialiseOnThread: glViewport w=%d h=%d glViewport_ptr=%p",
+                currentViewportArea.getWidth(), currentViewportArea.getHeight(), (void*)(uintptr_t)glViewport);
+            glCtxDiagLog (buf);
+        }
         glViewport (0, 0, currentViewportArea.getWidth(), currentViewportArea.getHeight());
+        glCtxDiagLog ("initialiseOnThread: after glViewport");
 
         nativeContext->setSwapInterval (1);
+        glCtxDiagLog ("initialiseOnThread: after setSwapInterval");
 
        #if ! JUCE_OPENGL_ES
         JUCE_CHECK_OPENGL_ERROR
         shadersAvailable = OpenGLShaderProgram::getLanguageVersion() > 0;
+        {
+            char buf[64];
+            std::snprintf (buf, sizeof buf, "initialiseOnThread: shadersAvailable=%d", (int) shadersAvailable);
+            glCtxDiagLog (buf);
+        }
         clearGLError();
        #endif
 
         textureNpotSupported = contextHasTextureNpotFeature();
+        glCtxDiagLog ("initialiseOnThread: calling newOpenGLContextCreated");
 
         if (context.renderer != nullptr)
             context.renderer->newOpenGLContextCreated();
+        glCtxDiagLog ("initialiseOnThread: newOpenGLContextCreated returned");
 
        #if JUCE_ANDROID
         nativeContext->notifyDidResume();

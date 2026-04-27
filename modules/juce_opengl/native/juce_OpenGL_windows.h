@@ -35,6 +35,27 @@
 namespace juce
 {
 
+// ---------------------------------------------------------------------------
+// Temporary GL-init diagnostics — writes to the same file as nbLog so we
+// can trace exactly where the GL thread dies in Release builds.
+static void wglDiagLog (const char* msg)
+{
+#ifdef NDEBUG
+    static const char* kPath = "C:\\Temp\\Drummash_release_log.txt";
+#else
+    static const char* kPath = "C:\\Temp\\Drummash_log.txt";
+#endif
+    if (FILE* f = std::fopen (kPath, "a"))
+    {
+        std::fprintf (f, "[WGLDIAG] %s\n", msg);
+        std::fclose (f);
+    }
+    char buf[512];
+    std::snprintf (buf, sizeof buf, "[WGLDIAG] %s\n", msg);
+    OutputDebugStringA (buf);
+}
+// ---------------------------------------------------------------------------
+
 extern ComponentPeer* createNonRepaintingEmbeddedWindowsPeer (Component&, Component* parent);
 
 //==============================================================================
@@ -62,10 +83,12 @@ public:
 
         initialiseWGLExtensions (dc.get());
         renderContext.reset (createRenderContext (version, dc.get()));
+        wglDiagLog (renderContext ? "NativeContext ctor: first renderContext OK" : "NativeContext ctor: first renderContext NULL");
 
         if (renderContext != nullptr)
         {
             makeActive();
+            wglDiagLog ("NativeContext ctor: makeActive (first) done");
 
             auto wglFormat = wglChoosePixelFormatExtension (pixelFormat);
             deactivateCurrentContext();
@@ -77,17 +100,20 @@ public:
                 dc.reset();
                 nativeWindow = nullptr;
                 createNativeWindow (component);
+                wglDiagLog ("NativeContext ctor: pixel format changed, recreating window+context");
 
                 if (SetPixelFormat (dc.get(), wglFormat, &pfd))
                 {
                     renderContext.reset();
                     renderContext.reset (createRenderContext (version, dc.get()));
+                    wglDiagLog (renderContext ? "NativeContext ctor: second renderContext OK" : "NativeContext ctor: second renderContext NULL");
                 }
             }
 
             component.getTopLevelComponent()->repaint();
             component.repaint();
         }
+        wglDiagLog (renderContext ? "NativeContext ctor: done, context valid" : "NativeContext ctor: done, context NULL");
     }
 
     ~NativeContext() override
@@ -268,33 +294,71 @@ private:
             return {};
         }();
 
+        {
+            char diagBuf[128];
+            std::snprintf (diagBuf, sizeof diagBuf,
+                "createRenderContext: dc=%p hasComponents=%d wglCreateContextAttribsARB=%p",
+                (void*) dcIn,
+                (int) components.hasValue(),
+                (void*) (uintptr_t) wglCreateContextAttribsARB);
+            wglDiagLog (diagBuf);
+        }
+
         if (components.hasValue() && wglCreateContextAttribsARB != nullptr)
         {
            #if JUCE_DEBUG
-            constexpr auto contextFlags = WGL_CONTEXT_DEBUG_BIT_ARB;
-            constexpr auto noErrorChecking = GL_FALSE;
-           #else
-            constexpr auto contextFlags = 0;
-            constexpr auto noErrorChecking = GL_TRUE;
-           #endif
-
             const int attribs[] =
             {
                 WGL_CONTEXT_MAJOR_VERSION_ARB,   components->major,
                 WGL_CONTEXT_MINOR_VERSION_ARB,   components->minor,
                 WGL_CONTEXT_PROFILE_MASK_ARB,    WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
-                WGL_CONTEXT_FLAGS_ARB,           contextFlags,
-                WGL_CONTEXT_OPENGL_NO_ERROR_ARB, noErrorChecking,
+                WGL_CONTEXT_FLAGS_ARB,           WGL_CONTEXT_DEBUG_BIT_ARB,
+                WGL_CONTEXT_OPENGL_NO_ERROR_ARB, GL_FALSE,
                 0
             };
 
             const auto c = wglCreateContextAttribsARB (dcIn, nullptr, attribs);
+            wglDiagLog (c ? "createRenderContext: debug attribs OK" : "createRenderContext: debug attribs FAILED, falling back");
+            if (c) return c;
+           #else
+            // Prefer ARB_no_error in Release for best performance, but retry
+            // without it if the driver rejects the attrib list (GL_ARB_no_error
+            // is not universally supported).  Without this retry, wglCreateContext
+            // returns a legacy GL 1.x context that crashes modern shader init.
+            const int attribsNoErr[] =
+            {
+                WGL_CONTEXT_MAJOR_VERSION_ARB,   components->major,
+                WGL_CONTEXT_MINOR_VERSION_ARB,   components->minor,
+                WGL_CONTEXT_PROFILE_MASK_ARB,    WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+                WGL_CONTEXT_FLAGS_ARB,           0,
+                WGL_CONTEXT_OPENGL_NO_ERROR_ARB, GL_TRUE,
+                0
+            };
 
-            if (c != nullptr)
-                return c;
+            const auto c1 = wglCreateContextAttribsARB (dcIn, nullptr, attribsNoErr);
+            wglDiagLog (c1 ? "createRenderContext: noError attribs OK" : "createRenderContext: noError attribs FAILED, trying core");
+            if (c1) return c1;
+
+            const int attribsCore[] =
+            {
+                WGL_CONTEXT_MAJOR_VERSION_ARB,   components->major,
+                WGL_CONTEXT_MINOR_VERSION_ARB,   components->minor,
+                WGL_CONTEXT_PROFILE_MASK_ARB,    WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+                WGL_CONTEXT_FLAGS_ARB,           0,
+                0
+            };
+
+            const auto c2 = wglCreateContextAttribsARB (dcIn, nullptr, attribsCore);
+            wglDiagLog (c2 ? "createRenderContext: core attribs OK" : "createRenderContext: core attribs FAILED, falling back to legacy");
+            if (c2) return c2;
+           #endif
         }
 
-        return wglCreateContext (dcIn);
+        {
+            auto legacy = wglCreateContext (dcIn);
+            wglDiagLog (legacy ? "createRenderContext: legacy context created" : "createRenderContext: legacy context FAILED (null)");
+            return legacy;
+        }
     }
 
     //==============================================================================
