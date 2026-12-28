@@ -37,9 +37,10 @@ namespace juce
 
 // ---------------------------------------------------------------------------
 // Temporary GL-init diagnostics — writes to the same file as nbLog so we
-// can trace exactly where the GL thread dies in Release builds.
-static void wglDiagLog (const char* msg)
+// can trace exactly where the GL thread dies. Silent in Release unless built with NB_GL_LOG=1.
+static void wglDiagLog ([[maybe_unused]] const char* msg)
 {
+#if ! defined (NDEBUG) || NB_GL_LOG
 #ifdef NDEBUG
     static const char* kPath = "C:\\Temp\\Drummash_release_log.txt";
 #else
@@ -53,6 +54,7 @@ static void wglDiagLog (const char* msg)
     char buf[512];
     std::snprintf (buf, sizeof buf, "[WGLDIAG] %s\n", msg);
     OutputDebugStringA (buf);
+#endif
 }
 // ---------------------------------------------------------------------------
 

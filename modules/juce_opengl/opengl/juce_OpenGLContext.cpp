@@ -43,8 +43,10 @@ namespace juce
 
 // ---------------------------------------------------------------------------
 // Temporary GL-init diagnostics — same file target as the plugin's nbLog.
-static void glCtxDiagLog (const char* msg)
+// Silent in Release unless built with NB_GL_LOG=1.
+static void glCtxDiagLog ([[maybe_unused]] const char* msg)
 {
+#if ! defined (NDEBUG) || NB_GL_LOG
 #ifdef NDEBUG
     static const char* kPath = "C:\\Temp\\Drummash_release_log.txt";
 #else
@@ -59,6 +61,7 @@ static void glCtxDiagLog (const char* msg)
     char buf[512];
     std::snprintf (buf, sizeof buf, "[GLCTX] %s\n", msg);
     OutputDebugStringA (buf);
+#endif
 #endif
 }
 // ---------------------------------------------------------------------------
